@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <!-- The launcher gives a test build no key: made-up recordings never end up in the real backup. -->
+    <uses-permission android:name="dev.claudio.launcher.permission.CLOUD" tools:node="remove" />
+    <application>
+        <!-- Test build only: can be looked at from adb with the phone locked. -->
+        <activity android:name=".MainActivity" android:showWhenLocked="true" android:turnScreenOn="true" />
+        <!-- Measures the microphones. Started from adb only; "seconds" is an int extra. -->
+        <activity android:name=".lab.LabActivity" android:exported="true" android:permission="android.permission.DUMP" />
+    </application>
+</manifest>
