@@ -1,5 +1,10 @@
 package dev.claudio.tapes.audio
 
+import dev.claudio.sound.Encoder
+import dev.claudio.sound.HighPass
+import dev.claudio.sound.Peaks
+import dev.claudio.sound.Ring
+import dev.claudio.sound.Trail
 import android.os.Process
 import android.util.Log
 import dev.claudio.tapes.domain.Place
@@ -15,10 +20,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
-/** [ms] is what is recorded so far. [left] and [right] go from 0 to 1. [silenced]: a call has the microphone, nothing is written. */
+/** [ms] is what is recorded so far. [left] and [right] go from 0 to 1. [marks]: the flags, in ms. [silenced]: a call has the microphone, nothing is written. */
 data class Recording(
     val on: Boolean = false, val paused: Boolean = false, val silenced: Boolean = false, val profile: Profile = Profile.AUDIO,
-    val ms: Long = 0, val left: Float = 0f, val right: Float = 0f, val flags: Int = 0, val problem: Problem? = null,
+    val ms: Long = 0, val left: Float = 0f, val right: Float = 0f, val marks: List<Long> = emptyList(), val problem: Problem? = null,
 )
 
 enum class Problem { Microphone, Space, Unknown }
@@ -34,6 +39,8 @@ class Recorder(private val dir: File, private val done: (File) -> Unit) {
     val state: StateFlow<Recording> = _state.asStateFlow()
     @Volatile private var mp3 = false
     @Volatile private var session: Session? = null
+    /** The sound just recorded, for who draws it. */
+    val trail = Trail()
     /** The take being written: nobody else may touch it. */
     val current: File? get() = session?.take
 
@@ -74,7 +81,6 @@ class Recorder(private val dir: File, private val done: (File) -> Unit) {
         private var writer: TakeWriter? = null
         private var encoder: Encoder? = null
         private var written = 0L
-        private var flags = 0
         private var stopped = false
 
         fun tell(s: Say) { said.put(s) }
@@ -111,7 +117,7 @@ class Recorder(private val dir: File, private val done: (File) -> Unit) {
                 val ring = Ring(profile.rate * BEFORE_S * profile.channels)
                 val second = ArrayList<ByteArray>()
                 val peaks = Peaks(profile.rate, profile.channels) { p ->
-                    second += p
+                    second += p; trail.add(maxOf(p[0].toInt() and 255, p[p.size - 1].toInt() and 255))
                     _state.update { it.copy(ms = written * 1000 / profile.rate, left = level(p[0]), right = level(p[p.size - 1])) }
                 }
                 var paused = false
@@ -125,7 +131,7 @@ class Recorder(private val dir: File, private val done: (File) -> Unit) {
                         Say.Record -> { open(); ring.take().let { if (it.isNotEmpty()) { peaks.add(it, it.size); write(it, it.size) } } }
                         Say.Pause -> if (!paused) { paused = true; mic.stop(); writer?.sync(); _state.update { it.copy(paused = true, left = 0f, right = 0f) } }
                         Say.Resume -> if (paused) { mic.start(); paused = false; _state.update { it.copy(paused = false) } }
-                        Say.Flag -> { writer?.flag(written); flags++; _state.update { it.copy(flags = flags) } }
+                        Say.Flag -> { writer?.flag(written); _state.update { it.copy(marks = it.marks + written * 1000 / profile.rate) } }
                         Say.Here -> place?.let { writer?.place(it) }
                         Say.Stop -> stopped = true
                         null -> {}
@@ -161,6 +167,7 @@ class Recorder(private val dir: File, private val done: (File) -> Unit) {
         }
 
         private fun open() {
+            trail.clear()
             dir.mkdirs()
             if (dir.usableSpace < LITTLE) throw NoSpace()
             val now = System.currentTimeMillis()
@@ -169,7 +176,7 @@ class Recorder(private val dir: File, private val done: (File) -> Unit) {
             take = f
             val w = TakeWriter(f, TakeHeader(profile, profile.rate, profile.channels, now, profile.codec(mp3)))
             writer = w
-            encoder = Encoder.of(w.header.codec, profile.rate, profile.channels, profile.bitrate, w::codec, w::audio)
+            encoder = Encoder.of(w.header.codec, profile.rate, profile.channels, profile.bitrate, w::codec, frames = w::audio)
             place?.let(w::place)
         }
 

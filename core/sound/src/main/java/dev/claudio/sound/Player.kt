@@ -1,4 +1,4 @@
-package dev.claudio.tapes.audio
+package dev.claudio.sound
 
 import android.content.Context
 import android.media.AudioAttributes
@@ -11,8 +11,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.util.Log
-import kotlin.math.abs
-import kotlin.math.sqrt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -21,7 +19,7 @@ import kotlinx.coroutines.flow.update
 data class Loaded(val address: String, val ms: Long, val playing: Boolean = false, val speed: Float = 1f, val failed: Boolean = false, val turn: Int = 0)
 
 /** One recording at a time, on a [Reel]. All of it from the main thread. */
-class Player(private val context: Context) {
+class Player(private val context: Context, private val open: (String) -> Decoder = { Decoder(context, Uri.parse(it)) }) {
     private val _state = MutableStateFlow<Loaded?>(null)
     val state = _state.asStateFlow()
     private var deck: Deck? = null
@@ -41,20 +39,21 @@ class Player(private val context: Context) {
     var kept = true
         set(v) { field = v; deck?.reel?.kept = v }
 
+    /** It came to its end, and is off the player. */
+    var onEnd: (() -> Unit)? = null
+
     /** Somebody is looking: the sound must answer at once. */
     @Volatile var watched = false
 
     val ms: Long get() = deck?.let { (it.reel.position * 1000 / it.pcm.rate).toLong() } ?: 0
-    /** In turns. */
-    val angle: Double get() = deck?.reel?.angle ?: 0.0
     val velocity: Double get() = deck?.reel?.velocity ?: 0.0
-    /** From 0 to 1, what is being heard. */
-    val level: Float get() = deck?.level ?: 0f
+    /** Seconds of sound that go by in a second. With the pitch kept, the reel turns at 1 whatever the speed. */
+    val pace: Double get() = deck?.reel?.let { if (it.kept && it.playing && !it.held) it.velocity * it.speed else it.velocity } ?: 0.0
 
     fun load(address: String, at: Long = 0, play: Boolean = true) {
         if (_state.value?.address == address) { if (play) play(); return }
         close()
-        val d = try { Deck(PcmFile(Decoder(context, Uri.parse(address)))) } catch (e: Exception) { Log.e("Tapes", "can't open", e); _state.value = Loaded(address, 0, failed = true); return }
+        val d = try { Deck(PcmFile(open(address))) } catch (e: Exception) { Log.e("Tapes", "can't open", e); _state.value = Loaded(address, 0, failed = true); return }
         deck = d
         d.reel.kept = kept
         if (at > 0) d.reel.jumpTo(at * d.pcm.rate / 1000)
@@ -96,13 +95,11 @@ class Player(private val context: Context) {
 
     fun hold(on: Boolean) { deck?.let { it.reel.held = on; it.wake() }; if (!on) _state.update { it?.copy(turn = it.turn + 1) } }
     fun turn(seconds: Double) { deck?.reel?.turn(seconds) }
-    fun wind(v: Float) { deck?.let { it.reel.wind = v; it.wake() }; if (v == 0f) _state.update { it?.copy(turn = it.turn + 1) } }
 
     private inner class Deck(val pcm: PcmFile) : Thread("player") {
         val reel = Reel(pcm)
         private val lock = Object()
         private var closed = false
-        @Volatile var level = 0f
 
         fun wake() = synchronized(lock) { lock.notifyAll() }
         fun close() { synchronized(lock) { closed = true; lock.notifyAll() } }
@@ -123,22 +120,20 @@ class Player(private val context: Context) {
                 while (true) {
                     synchronized(lock) {
                         while (!closed && reel.still) {
-                            if (running) { t.stop(); running = false; level = 0f }
+                            if (running) { t.stop(); running = false }
                             lock.wait()
                         }
                         if (closed) return
                     }
                     // With somebody there it has to answer at once; alone, a bigger reserve lets the phone sleep more.
-                    val hand = watched || reel.held || reel.wind != 0f
+                    val hand = watched || reel.held
                     if (hand != quick || !running) { quick = hand; t.bufferSizeInFrames = if (hand) reel.block * 4 else most }
                     pcm.around(reel.position.toLong(), if (reel.velocity < 0) -1 else 1)
                     if (!reel.next(out)) { if (pcm.broken) { main.post { if (deck === this) { close(); _state.value = _state.value?.copy(playing = false, failed = true) } }; return }; sleep(5); continue }
                     if (!running) { t.play(); running = true }
-                    var max = 0; for (i in out.indices step 7) max = maxOf(max, abs(out[i].toInt()))
-                    level += (sqrt(max / 32768f) - level) * if (sqrt(max / 32768f) > level) .7f else .15f
                     var at = 0
                     while (at < out.size) { val n = t.write(out, at, out.size - at); if (n <= 0) throw IllegalStateException("write $n"); at += n }
-                    if (reel.ended) { reel.ended = false; sleep(most * 1000L / pcm.rate); main.post { if (deck === this) this@Player.close() } }
+                    if (reel.ended) { reel.ended = false; sleep(most * 1000L / pcm.rate); main.post { if (deck === this) { this@Player.close(); onEnd?.invoke() } } }
                 }
             } catch (_: InterruptedException) {
             } catch (e: Exception) {

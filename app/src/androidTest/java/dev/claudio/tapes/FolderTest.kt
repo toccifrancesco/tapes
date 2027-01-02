@@ -1,5 +1,8 @@
 package dev.claudio.tapes
 
+import dev.claudio.sound.Encoder
+import dev.claudio.sound.Decoder
+import dev.claudio.sound.PcmFile
 import android.content.Context
 import android.content.Intent
 import android.media.MediaMetadataRetriever
@@ -8,9 +11,6 @@ import android.util.Log
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import dev.claudio.tapes.audio.Decoder
-import dev.claudio.tapes.audio.Encoder
-import dev.claudio.tapes.audio.PcmFile
 import dev.claudio.tapes.domain.Place
 import dev.claudio.tapes.domain.Profile
 import dev.claudio.tapes.store.Db
@@ -65,7 +65,7 @@ class FolderTest {
         val f = File(dir, "x.take")
         TakeWriter(f, TakeHeader(p, p.rate, p.channels, at, p.codec(mp3))).use { w ->
             w.place(Place(45.4642, 9.19))
-            val e = Encoder.of(w.header.codec, p.rate, p.channels, p.bitrate, w::codec, w::audio)
+            val e = Encoder.of(w.header.codec, p.rate, p.channels, p.bitrate, w::codec, frames = w::audio)
             for (i in pcm.indices step 3_840) { val b = pcm.copyOfRange(i, minOf(pcm.size, i + 3_840)); e.feed(b, b.size) }
             w.flag(p.rate * 3L); e.finish(); w.end(); e.release()
         }
@@ -120,6 +120,35 @@ class FolderTest {
             assertTrue(g.here); assertEquals(t.address, g.address); assertEquals(77, g.color); assertEquals(t.flags, g.flags); assertEquals("AUDIO", g.profile); assertEquals(45.4642, g.latitude!!, 1e-9); assertEquals(at, g.startedAt)
             assertEquals("0\t900\tciao", new.tapes().textNow(g.address)!!.words); assertFalse(l.isEmpty()); new.close()
         }
+    }
+
+    /** The recordings of 0.1.2, next to Tapes' new folder, go into it with all that is known about them; other apps' sounds don't. */
+    @Test fun intoItsOwnFolder() = runBlocking {
+        val tree = Uri.parse(c.getSharedPreferences("settings", 0).getString("folder", null)); val own = TreeShelf(c, tree, shelf.own()); val new = Library(c, { db }, { own })
+        fun gone() { for (t in listOf(false, true)) own.sounds(t).filter { "2001-01-01" in it.name || it.name.startsWith("zz test") }.forEach { own.delete(it.address) } }
+        gone()
+        try {
+            val t = make(Profile.PRO, sound(Profile.PRO, 3)); val bytes = shelf.read(t.address).use { it.readBytes() }; lib.color(t, 7); db.tapes().put(dev.claudio.tapes.store.Text(t.address, "it", "0\t900\tciao"))
+            val b = make(Profile.AUDIO, sound(Profile.AUDIO, 2)); lib.trash(b); val named = make(Profile.VOICE, sound(Profile.VOICE, 2)); lib.rename(named, "zz test mine")
+            // Another app's, and one of ours this phone has forgotten.
+            shelf.write(shelf.create("zz test stranger.m4a", "audio/mp4"), File(dir, "s").apply { writeBytes(ByteArray(9)) })
+            val lost = make(Profile.VOICE, sound(Profile.VOICE, 1)); db.tapes().forget(lost.address); lib.look()
+            // The name is taken in there.
+            own.write(own.create(t.name, "audio/flac"), File(dir, "s"))
+            val (ours, others) = lib.outside(shelf); assertEquals(3, ours); assertTrue(others >= 1)
+            assertEquals(0, new.gather(shelf, own)); new.look()
+            val x = db.tapes().all().single { it.color == 7 }; assertTrue(x.here); assertEquals(t.name.replace(".flac", " (1).flac"), x.name); assertEquals(t.marks, x.marks); assertEquals("PRO", x.profile); assertArrayEquals(bytes, own.read(x.address).use { it.readBytes() })
+            assertEquals("0\t900\tciao", db.tapes().textNow(x.address)!!.words); assertTrue(new.fine(x).size in 59..61)
+            assertTrue(find("zz test mine.m4a").here); assertTrue(db.tapes().all().single { it.trashed && it.size == b.size }.here); assertTrue(own.sounds(true).any { it.name == b.name }); assertTrue(own.sounds().any { it.size == lost.size })
+            assertTrue("the stranger stays", shelf.sounds().any { it.name == "zz test stranger.m4a" }); assertEquals(0, new.outside(shelf).first); assertEquals(0, new.gather(shelf, own))
+        } finally { gone() }
+    }
+
+    /** The shape in fine steps: the same from the take and from the file, and it follows the recording everywhere. */
+    @Test fun fineSteps() = runBlocking {
+        val t = make(Profile.AUDIO, sound(Profile.AUDIO, 10)); val f = lib.fine(t); assertEquals(200.0, f.size.toDouble(), 2.0); assertTrue(f.drop(3).dropLast(3).all { (it.toInt() and 255) in 90..150 })
+        val to = lib.rename(t, "zz test fine"); assertArrayEquals(f, db.tapes().fine(to)!!.peaks); assertNull(db.tapes().fine(t.address))
+        lib.trash(db.tapes().get(to)!!); val b = find("zz test fine.m4a"); assertArrayEquals(f, db.tapes().fine(b.address)!!.peaks); lib.delete(b); assertNull(db.tapes().fine(b.address))
     }
 
     @Test fun trashLastsThirtyDays() = runBlocking {

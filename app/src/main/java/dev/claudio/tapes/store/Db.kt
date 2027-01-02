@@ -51,6 +51,9 @@ data class Tape(
         const val KEPT_DAYS = 30
         const val DAY = 86_400_000L
 
+        /** The louder of the [channels], step by step. */
+        fun fine(peaks: ByteArray, channels: Int): ByteArray = ByteArray(peaks.size / channels) { i -> (0 until channels).maxOf { peaks[i * channels + it].toInt() and 255 }.toByte() }
+
         /** [peaks] of [channels] channels, squeezed. */
         fun wave(peaks: ByteArray, channels: Int): ByteArray {
             val n = peaks.size / channels
@@ -74,8 +77,16 @@ data class Text(@PrimaryKey val address: String, val language: String, val words
     }
 }
 
+/** The sound in fine steps, [dev.claudio.tapes.audio.Peaks.PER_SECOND] a second, one byte each: for the tape in the player. Made once. */
+@Entity(tableName = "fine")
+class Fine(@PrimaryKey val address: String, val peaks: ByteArray)
+
 @Dao
 interface Tapes {
+    @Insert(onConflict = OnConflictStrategy.REPLACE) fun put(fine: Fine)
+    @Query("SELECT * FROM fine WHERE address = :address") fun fine(address: String): Fine?
+    @Query("DELETE FROM fine WHERE address = :address") fun forgetFine(address: String)
+    @Query("UPDATE OR REPLACE fine SET address = :to WHERE address = :from") fun moveFine(from: String, to: String)
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun put(text: Text)
     @Query("SELECT * FROM texts WHERE address = :address") fun text(address: String): Flow<Text?>
     @Query("SELECT * FROM texts WHERE address = :address") fun textNow(address: String): Text?
@@ -98,10 +109,10 @@ interface Tapes {
     @Query("UPDATE tapes SET wave = :wave WHERE address = :address") fun wave(address: String, wave: ByteArray)
 
     /** The same recording at another address. */
-    @Transaction fun moved(from: String, to: Tape) { if (from != to.address) { forget(from); moveText(from, to.address) }; put(to) }
+    @Transaction fun moved(from: String, to: Tape) { if (from != to.address) { forget(from); moveText(from, to.address); moveFine(from, to.address) }; put(to) }
 }
 
-@Database(entities = [Tape::class, Text::class], version = 2, autoMigrations = [AutoMigration(1, 2)])
+@Database(entities = [Tape::class, Text::class, Fine::class], version = 3, autoMigrations = [AutoMigration(1, 2), AutoMigration(2, 3)])
 abstract class Db : RoomDatabase() {
     abstract fun tapes(): Tapes
 

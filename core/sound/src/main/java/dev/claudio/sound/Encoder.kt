@@ -1,12 +1,11 @@
-package dev.claudio.tapes.audio
+package dev.claudio.sound
 
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
-import dev.claudio.tapes.domain.Codec
 import java.io.IOException
 
-/** Sound in, whole frames out: Android's own AAC and FLAC, LAME for MP3. */
+/** Sound in, whole frames out: Android's own AAC, FLAC and Opus, LAME for MP3. */
 interface Encoder {
     fun feed(s: ShortArray, n: Int)
     /** Lets out what is still inside. */
@@ -15,9 +14,9 @@ interface Encoder {
 
     companion object {
         /** [config] gets the encoder's configuration, once, before the first frame; [frames] whole frames. */
-        fun of(codec: Codec, rate: Int, channels: Int, bitrate: Int, config: (ByteArray) -> Unit, frames: (ByteArray) -> Unit): Encoder =
+        fun of(codec: Codec, rate: Int, channels: Int, bitrate: Int, config: (ByteArray) -> Unit, kbps: Int = Mp3.kbps(channels, false), frames: (ByteArray) -> Unit): Encoder =
             if (codec != Codec.MP3) PhoneEncoder(codec, rate, channels, bitrate, config, frames) else object : Encoder {
-                private val mp3 = Mp3(rate, channels, Mp3.kbps(channels, false))
+                private val mp3 = Mp3(rate, channels, kbps)
                 override fun feed(s: ShortArray, n: Int) = mp3.feed(s, n, frames)
                 override fun finish() = mp3.finish(frames)
                 override fun release() = mp3.close()
@@ -35,8 +34,8 @@ private class PhoneEncoder(codec: Codec, private val rate: Int, private val chan
     init {
         val f = MediaFormat.createAudioFormat(codec.mime, rate, channels)
         f.setInteger(MediaFormat.KEY_PCM_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
-        if (codec == Codec.AAC) {
-            f.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+        if (codec != Codec.FLAC) {
+            if (codec == Codec.AAC) f.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
             f.setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
         } else {
             f.setInteger(MediaFormat.KEY_FLAC_COMPRESSION_LEVEL, 5)

@@ -1,6 +1,6 @@
 package dev.claudio.tapes.take
 
-import dev.claudio.tapes.domain.Codec
+import dev.claudio.sound.Codec
 import dev.claudio.tapes.domain.Place
 import dev.claudio.tapes.domain.Profile
 import java.io.BufferedInputStream

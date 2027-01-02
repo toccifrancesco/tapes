@@ -1,5 +1,7 @@
 package dev.claudio.tapes.system
 
+import dev.claudio.sound.Loaded
+import dev.claudio.sound.ui.clock
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -15,9 +17,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import dev.claudio.tapes.R
 import dev.claudio.tapes.TapesApp
-import dev.claudio.tapes.audio.Loaded
 import dev.claudio.tapes.store.Tape
-import dev.claudio.tapes.ui.clock
 import dev.claudio.tapes.ui.shade
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job

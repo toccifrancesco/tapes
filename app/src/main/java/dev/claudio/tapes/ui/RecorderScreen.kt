@@ -1,25 +1,31 @@
 package dev.claudio.tapes.ui
 
-import androidx.compose.foundation.Canvas
+import dev.claudio.sound.ui.LiveTape
+import dev.claudio.sound.ui.Key
+import dev.claudio.sound.ui.Glyph
+import dev.claudio.sound.ui.KeyGrey
+import dev.claudio.sound.ui.Digits
+import dev.claudio.sound.ui.frames
+import dev.claudio.sound.ui.clock
+import dev.claudio.sound.ui.Glide
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -28,9 +34,7 @@ import dev.claudio.design.TeLabel
 import dev.claudio.tapes.TapesApp
 import dev.claudio.tapes.audio.Problem
 import dev.claudio.tapes.domain.Profile
-import kotlin.math.exp
-
-private class Needle { var turns = 0f; var speed = 0f; var left = 0f; var right = 0f }
+import kotlinx.coroutines.delay
 
 @Composable
 fun RecorderScreen(app: TapesApp, act: Actions) {
@@ -39,53 +43,40 @@ fun RecorderScreen(app: TapesApp, act: Actions) {
     val p by app.settings.prefs.collectAsStateWithLifecycle()
     val loaded by app.player.state.collectAsStateWithLifecycle()
     val profile = if (r.on) r.profile else p.profile
-    val color = Color(profile.color)
     val live = r.on && !r.paused && !r.silenced
-    val n = remember { Needle() }
-    val frame = frames({ live || n.speed > .002f || n.left > .01f }) { dt ->
-        n.speed += ((if (live) 1f else 0f) - n.speed) * (1 - exp(-dt / .25f)); n.turns += n.speed * dt / 4
-        fun fall(now: Float, to: Float) = if (to > now) to else now + (to - now) * (1 - exp(-dt / .11f))
-        n.left = fall(n.left, if (live) r.left else 0f); n.right = fall(n.right, if (live) r.right else 0f)
-    }
+    val glide = remember(r.on) { Glide() }
+    // A little behind what is heard, or the last bar would come in jerks.
+    val frame = frames({ live }) { dt -> glide.move(dt, r.ms / 1000.0 - .1, 1.0) }
+    // Too loud: said for a moment, as the sound that was too much is already gone.
+    var hot by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(r.on, maxOf(r.left, r.right) > TOO_LOUD) { if (live && maxOf(r.left, r.right) > TOO_LOUD) hot = System.nanoTime() }
+    LaunchedEffect(hot) { if (hot != 0L) { delay(1_500); hot = 0 } }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(16.dp, 8.dp, 16.dp, 0.dp), Arrangement.SpaceBetween) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TeLabel(if (!r.on) (if (s.busy) "Saving" else "Ready") else if (r.silenced) "On hold" else if (r.paused) "Paused" else "● Rec", color = if (live) TeColors.Signal else TeColors.Dim)
-                TeLabel(profile.name, color = TeColors.White)
-            }
-            TeLabel(if (r.silenced) "Another app has the microphone" else if (r.flags == 0) "" else if (r.flags == 1) "1 flag" else "${r.flags} flags")
-        }
         val text = clock(r.ms)
-        Digits(text, if (text.length > 5) 78.dp else 104.dp, Modifier.padding(start = 12.dp, top = 2.dp).height(104.dp))
-        Canvas(Modifier.padding(top = 20.dp).fillMaxWidth().height(20.dp)) {
-            frame.longValue
-            // One channel, one bar, as tall as the two.
-            val all = if (profile.channels == 1) listOf(n.left) else listOf(n.left, n.right)
-            all.forEachIndexed { i, v ->
-                val h = size.height / all.size - 2.dp.toPx(); val at = Offset(0f, i * size.height / all.size + 1.dp.toPx())
-                drawRect(KeyGrey, at, Size(size.width, h)); drawRect(Color.White, at, Size(size.width * v, h))
-                // Close to the top: too loud.
-                if (v > .9f) drawRect(TeColors.Signal, at.copy(x = size.width * .9f), Size(size.width * (v - .9f), h))
-            }
+        Box(Modifier.fillMaxWidth().padding(top = 10.dp).height(104.dp), Alignment.Center) { Digits(text, if (text.length > 5) 82.dp else 112.dp) }
+        Row(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 14.dp), Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
+            TeLabel(
+                if (!r.on) (if (s.busy) "Saving" else " ") else if (r.silenced) "On hold" else if (r.paused) "Paused" else if (hot != 0L) "● Too loud" else "● Rec",
+                color = if (live) (if (hot != 0L) TeColors.Alert else TeColors.Signal) else TeColors.Dim,
+            )
+            // Before recording the key below says it already.
+            if (r.on) TeLabel(profile.name, color = TeColors.White)
+            if (r.marks.isNotEmpty()) TeLabel(if (r.marks.size == 1) "1 flag" else "${r.marks.size} flags")
         }
-        Row(Modifier.padding(top = 10.dp).fillMaxWidth().height(44.dp)) {
-            if (!r.on) Profile.entries.forEach { Key(it.name, null, Modifier.weight(1f).fillMaxHeight(), if (it == p.profile) Color(it.color) else KeyGrey) { act.profile(it) } }
-        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(TeColors.Line))
+        LiveTape({ if (r.on) app.recorder.trail[it] else -1 }, { frame.longValue; if (!r.on) 0.0 else glide.at.takeUnless { it.isNaN() } ?: (r.ms / 1000.0 - .1) }, r.marks, live, Modifier.weight(1f).fillMaxWidth())
         TeLabel(
             when {
+                r.silenced -> "Another app has the microphone"
                 r.problem == Problem.Space -> "The phone is full: what was recorded is safe"
                 r.problem != null -> "The microphone can't be used now"
                 !r.on && p.folder == null -> "Choose where to keep them in the list"
                 !r.on && s.waiting > 0 && !s.busy -> "The folder isn't there: ${s.waiting} waiting in the app"
                 else -> about(profile, p.mp3)
             },
-            Modifier.padding(16.dp, 10.dp), if (r.problem != null) TeColors.Signal else TeColors.Dim,
+            Modifier.align(Alignment.CenterHorizontally).padding(16.dp, 12.dp), if (r.problem != null || r.silenced) TeColors.Signal else TeColors.Dim,
         )
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
-            val d = minOf(maxWidth - 36.dp, maxHeight - 20.dp)
-            BigDisc(color, { frame.longValue; n.turns }, { frame.longValue; n.left }, Modifier.size(d))
-        }
-        Spacer(Modifier.height(8.dp))
+        if (!r.on) Row(Modifier.fillMaxWidth().height(50.dp)) { Profile.entries.forEach { Key(it.name, null, Modifier.weight(1f).fillMaxHeight(), if (it == p.profile) Color.White else KeyGrey) { act.profile(it) } } }
         Row(Modifier.fillMaxWidth().height(98.dp)) {
             Key("List", Glyph.List, Modifier.weight(1f).fillMaxHeight()) { act.go(Screen.List) }
             if (r.on) {
@@ -96,6 +87,9 @@ fun RecorderScreen(app: TapesApp, act: Actions) {
         }
     }
 }
+
+/** About 2 dB from the most there can be. */
+private const val TOO_LOUD = .9f
 
 /** What is right of the first key, here and in the list: REC, and the key of what is on the player. */
 @Composable

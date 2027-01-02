@@ -1,15 +1,17 @@
 package dev.claudio.tapes
 
+import dev.claudio.sound.Player
+import dev.claudio.sound.Loaded
 import android.app.Application
+import android.net.Uri
 import android.util.Log
 import dev.claudio.cloud.AppBackup
 import dev.claudio.cloud.Item
 import dev.claudio.cloud.Kind
 import dev.claudio.cloud.Part
-import dev.claudio.tapes.audio.Loaded
-import dev.claudio.tapes.audio.Player
 import dev.claudio.tapes.audio.Recorder
 import dev.claudio.tapes.store.Db
+import dev.claudio.tapes.store.Fine
 import dev.claudio.tapes.store.Finisher
 import dev.claudio.tapes.store.Library
 import dev.claudio.tapes.store.Settings
@@ -21,6 +23,7 @@ import dev.claudio.tapes.system.PlayService
 import dev.claudio.tapes.text.Reader
 import dev.claudio.tapes.ui.Screen
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
@@ -43,8 +46,15 @@ class TapesApp : Application() {
     val locator by lazy { Locator(this) }
     /** Where the app is asked to open, from a notification or the tile. */
     val wanted = MutableStateFlow<Screen?>(null)
-    val library by lazy { Library(this, { db }, { settings.prefs.value.folder?.let { TreeShelf(this, it) } }) }
-    val reader by lazy { Reader(this, scope, { db }, { settings.prefs.value.folder?.let { TreeShelf(this, it) } }, library) }
+    val library by lazy { Library(this, { db }, ::shelf) }
+    val reader by lazy { Reader(this, scope, { db }, { settings.prefs.value.models?.let { TreeShelf(this, it) } }, ::picked, library) }
+    /** Where the recordings go. */
+    private fun shelf() = settings.prefs.value.run { folder?.let { TreeShelf(this@TapesApp, it, home) } }
+    /** The folder that was picked: Tapes' own is in it, or is it. */
+    private fun picked() = settings.prefs.value.folder?.let { TreeShelf(this, it) }
+    private val _outside = MutableStateFlow<Outside?>(null)
+    /** Recordings in the picked folder but out of Tapes' own. Null: none, or nobody has to decide about them. */
+    val outside = _outside.asStateFlow()
     /** The suite's cloud backup, if it is on in the launcher. The recordings themselves stay in their folder. */
     val backup by lazy {
         AppBackup(
@@ -63,7 +73,7 @@ class TapesApp : Application() {
     }
     val db by lazy { Db.open(this) }
     private val takes by lazy { File(filesDir, "takes") }
-    private val finisher by lazy { Finisher(File(cacheDir, "finish")) { db.tapes().put(it.toTape()) } }
+    private val finisher by lazy { Finisher(File(cacheDir, "finish")) { f -> db.tapes().put(f.toTape()); db.tapes().put(Fine(f.address, Tape.fine(f.take.peaks, f.take.header.channels))) } }
     private val one = Mutex()
     private val _saving = MutableStateFlow(Saving())
     val saving = _saving.asStateFlow()
@@ -93,12 +103,36 @@ class TapesApp : Application() {
     /** Back to the start, and off the player. */
     fun stopListening() { val a = player.state.value?.address ?: return; player.close(); keepPosition(a, 0) }
 
+    /** A folder just picked: Tapes' own is made in it, unless it has that name already. */
+    fun chose(tree: Uri) { scope.launch(Dispatchers.IO) {
+        try { val s = TreeShelf(this@TapesApp, tree); settings.folder(tree, if (s.folderName() == TreeShelf.NAME) null else s.own()) } catch (e: IOException) { Log.e("Tapes", "folder", e); settings.folder(tree, null) }
+        save()
+    } }
+
+    /** The recordings that were there before Tapes had a folder of its own: into it, or [stay] where they are, and then new ones go there too. */
+    fun decide(stay: Boolean) { _outside.value = null; scope.launch(Dispatchers.IO) {
+        if (stay) { if (settings.prefs.value.loose) settings.settle(null) else settings.moved() } else try { settings.settle(settings.prefs.value.home ?: picked()!!.own()) } catch (e: Exception) { Log.e("Tapes", "own folder", e) }
+        save()
+    } }
+
+    /** Nothing moves without being asked. */
+    private suspend fun settle() {
+        val p = settings.prefs.value; val from = picked() ?: return
+        if (p.moving) { if (library.gather(from, shelf()!!) == 0) settings.moved(); return }
+        if (p.loose) {
+            if (from.folderName() == TreeShelf.NAME) return settings.settle(null)
+            val (ours, others) = library.outside(from)
+            if (ours + others == 0) { settings.settle(from.own()); settings.moved() } else _outside.value = Outside(ours, others, true)
+        } else if (p.fresh) { val (ours, others) = library.outside(from); if (ours == 0) settings.moved() else _outside.value = Outside(ours, others, false) }
+    }
+
     /** Puts every finished take on the shelf: the one just stopped, and any left by a crash, a missing card or a folder not chosen yet. */
     fun save() {
         _saving.value = _saving.value.copy(busy = true)
         scope.launch(Dispatchers.IO) {
             one.withLock {
-                val shelf = settings.prefs.value.folder?.let { TreeShelf(this@TapesApp, it) }
+                runCatching { settle() }.onFailure { Log.w("Tapes", "folder", it) }
+                val shelf = shelf()
                 val waiting = takes.listFiles { f -> f.extension == "take" }.orEmpty().filter { it != recorder.current }.sortedBy { it.name }
                 var left = 0
                 var last: String? = null
@@ -113,6 +147,9 @@ class TapesApp : Application() {
         }
     }
 }
+
+/** [ours] recordings and [others]' sounds, next to Tapes' own folder. [loose]: that is where new ones still go. */
+data class Outside(val ours: Int, val others: Int, val loose: Boolean)
 
 /** [waiting] takes are safe in the app but not in the folder. [last]: the name of the last one saved, [count]: how many since the app started. */
 data class Saving(val busy: Boolean = false, val waiting: Int = 0, val last: String? = null, val count: Int = 0)

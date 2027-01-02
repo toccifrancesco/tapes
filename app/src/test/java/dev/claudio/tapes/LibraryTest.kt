@@ -1,10 +1,10 @@
 package dev.claudio.tapes
 
+import dev.claudio.sound.Flac
 import dev.claudio.tapes.domain.Names
 import dev.claudio.tapes.store.Found
 import dev.claudio.tapes.store.Scan
 import dev.claudio.tapes.store.Tape
-import dev.claudio.tapes.take.Flac
 import java.io.File
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals

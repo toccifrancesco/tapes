@@ -50,9 +50,11 @@ class SpeechTest {
     @Test fun whatIsSaidIsWritten() {
         val folder = c.getSharedPreferences("settings", 0).getString("folder", null); assumeTrue(folder?.endsWith("TapesTest") == true)
         val db = Room.inMemoryDatabaseBuilder(c, Db::class.java).build(); val shelf = TreeShelf(c, Uri.parse(folder)); val lib = Library(c, { db }, { shelf })
-        val r = Reader(c, CoroutineScope(Dispatchers.Default), { db }, { shelf }, lib)
+        // The languages go in the suite's folder, here one inside the test folder; they start from where 0.1.2 kept them.
+        val suite = TreeShelf(c, Uri.parse(folder), shelf.own())
+        val r = Reader(c, CoroutineScope(Dispatchers.Default), { db }, { suite }, { shelf }, lib)
         val pack = Languages.Packs.first(); var a = System.currentTimeMillis()
-        if (shelf.models().none { it.name == pack.file }) { r.get(pack); do Thread.sleep(200) while (pack.file in r.coming.value); assertEquals(null, r.trouble.value); say("download: ${System.currentTimeMillis() - a} ms") }
+        if (suite.models(TreeShelf.MODELS).none { it.name == pack.file }) { r.get(pack); do Thread.sleep(200) while (pack.file in r.coming.value); assertEquals(null, r.trouble.value); say("download: ${System.currentTimeMillis() - a} ms") }
         val texts = mapOf(
             Locale.ITALIAN to "Ieri mattina sono andato al mercato con mia sorella. Abbiamo comprato tre chili di arance, del pane fresco e un mazzo di fiori gialli per la cucina. Poi ha cominciato a piovere, e siamo rimasti sotto la tettoia a parlare con il signore che vende il formaggio. Ci ha raccontato che da giovane suonava la fisarmonica nelle feste di paese.",
             Locale.ENGLISH to "The meeting starts at nine, so please bring the drawings and the small blue box. We still have to decide where the new window goes, and who is going to paint the kitchen before winter.",
@@ -66,6 +68,11 @@ class SpeechTest {
             assertEquals(l.language, got.language); assertTrue(said, wrong(plain(text), plain(said)) < .15)
             assertTrue(words.zipWithNext().all { (x, y) -> y.from >= x.from }); assertTrue(words.last().to in t.ms * 7 / 10..t.ms + 500)
         }
+        // Back to where 0.1.2 had it, and moved again: one good copy, nothing left behind, nothing downloaded.
+        val all = suite.models(TreeShelf.MODELS); for (m in all.filter { it.name != ".nomedia" }) { val f = File(dir, "m"); suite.read(m.address).use { i -> f.outputStream().use { i.copyTo(it) } }; shelf.addModel(TreeShelf.OLD_MODELS, m.name, f); suite.delete(m.address); f.delete() }
+        r.gather(); val end = System.currentTimeMillis() + 60_000
+        while (System.currentTimeMillis() < end && shelf.models(TreeShelf.OLD_MODELS).isNotEmpty()) Thread.sleep(200)
+        assertEquals(null, r.trouble.value); assertEquals(all.map { it.name to it.size }.toSet(), suite.models(TreeShelf.MODELS).map { it.name to it.size }.toSet()); assertTrue(pack.file in r.here.value.orEmpty())
         db.close(); dir.deleteRecursively()
     }
 }

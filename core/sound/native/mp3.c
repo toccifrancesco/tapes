@@ -1,8 +1,8 @@
-// LAME for dev.claudio.tapes.audio.Mp3. A handle is the encoder itself.
+// LAME for dev.claudio.sound.Mp3. A handle is the encoder itself.
 #include <jni.h>
 #include "lame.h"
 
-#define F(name) Java_dev_claudio_tapes_audio_Mp3_##name
+#define F(name) Java_dev_claudio_sound_Mp3_##name
 
 JNIEXPORT jlong JNICALL F(open)(JNIEnv *e, jclass c, jint rate, jint channels, jint kbps) {
     lame_t l = lame_init();

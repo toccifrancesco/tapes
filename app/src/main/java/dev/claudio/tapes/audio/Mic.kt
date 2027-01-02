@@ -6,6 +6,7 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder.AudioSource
+import dev.claudio.tapes.BuildConfig
 import dev.claudio.tapes.domain.Profile
 import java.io.IOException
 import java.util.concurrent.Executor
@@ -47,7 +48,7 @@ class Mic(private val profile: Profile) {
     fun read(into: ShortArray): Int {
         repeat(3) {
             val n = record.read(into, 0, into.size)
-            if (n >= 0) return n
+            if (n >= 0) { if (BuildConfig.BUILD_TYPE != "release") instead?.invoke(into, n, profile); return n }
             release(); Thread.sleep(200L shl it); record = open(); start()
         }
         throw IOException("the microphone went away")
@@ -59,6 +60,9 @@ class Mic(private val profile: Profile) {
     }
 
     companion object {
+        /** In the test app only: made-up sound in place of what the microphone hears. */
+        @Volatile var instead: ((ShortArray, Int, Profile) -> Unit)? = null
+
         private val DIRECT = Executor { it.run() }
 
         /**

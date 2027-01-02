@@ -1,8 +1,8 @@
-package dev.claudio.tapes.take
+package dev.claudio.sound
 
-import dev.claudio.tapes.domain.Place
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.Locale
 
@@ -16,14 +16,14 @@ object Flac {
     /** The STREAMINFO block out of what the encoder calls its configuration ("fLaC", a block header, 34 bytes). */
     fun streamInfo(codec: ByteArray): ByteArray {
         val at = if (codec.size >= 4 && codec.decodeToString(0, 4) == "fLaC") 4 else 0
-        if (codec.size < at + 4 + INFO || codec[at].toInt() and 0x7f != 0) throw DamagedTake("no STREAMINFO")
+        if (codec.size < at + 4 + INFO || codec[at].toInt() and 0x7f != 0) throw IOException("no STREAMINFO")
         return codec.copyOfRange(at + 4, at + 4 + INFO)
     }
 
     fun blockSize(info: ByteArray): Int = u16(info, 2)
 
     /** The file's head: STREAMINFO with the [samples], then the comments. */
-    fun head(info: ByteArray, samples: Long, comments: List<Pair<String, String>>): ByteArray {
+    fun head(info: ByteArray, samples: Long, comments: List<Pair<String, String>>, cover: ByteArray? = null): ByteArray {
         val i = info.copyOf()
         // 36 bits of samples, from the low half of byte 13. The MD5 after them is of the whole sound: zeros mean "not known".
         i[13] = ((i[13].toInt() and 0xf0) or (samples ushr 32).toInt().and(0x0f)).toByte()
@@ -34,12 +34,13 @@ object Flac {
         out.write(byteArrayOf(0, 0, 0, INFO.toByte())); out.write(i)
         val c = ByteArrayOutputStream()
         fun text(s: String) { val b = s.encodeToByteArray(); for (k in 0..3) c.write(b.size ushr (8 * k)); c.write(b) }
-        text("claudio tapes")
+        text("claudio")
         for (k in 0..3) c.write(comments.size ushr (8 * k))
         for ((name, value) in comments) text("$name=$value")
-        out.write(0x84) // the last block, and a comment
-        for (k in 2 downTo 0) out.write(c.size() ushr (8 * k))
+        // The last block has the top bit. 4 is a comment, 6 a picture.
+        out.write(if (cover == null) 0x84 else 4); for (k in 2 downTo 0) out.write(c.size() ushr (8 * k))
         out.write(c.toByteArray())
+        if (cover != null) { out.write(0x86); for (k in 2 downTo 0) out.write(cover.size ushr (8 * k)); out.write(cover) }
         return out.toByteArray()
     }
 
@@ -63,7 +64,7 @@ object Flac {
         }
     }
 
-    fun placeText(p: Place): String = String.format(Locale.ROOT, "%+.5f%+.5f/", p.latitude, p.longitude)
+    fun placeText(latitude: Double, longitude: Double): String = String.format(Locale.ROOT, "%+.5f%+.5f/", latitude, longitude)
 
     /** Counts the samples by walking the frames. Give it the encoder's buffers in order. */
     class Counter(private val block: Int) {
@@ -111,7 +112,7 @@ object Flac {
 
     private fun u16(b: ByteArray, i: Int) = (b[i].toInt() and 255 shl 8) or (b[i + 1].toInt() and 255)
 
-    internal fun crc8(b: ByteArray, from: Int, to: Int): Int {
+    fun crc8(b: ByteArray, from: Int, to: Int): Int {
         var c = 0
         for (i in from until to) { c = c xor (b[i].toInt() and 255); repeat(8) { c = if (c and 0x80 != 0) (c shl 1 xor 0x07) and 255 else c shl 1 and 255 } }
         return c

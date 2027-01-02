@@ -1,6 +1,5 @@
-package dev.claudio.tapes
+package dev.claudio.sound
 
-import dev.claudio.tapes.audio.Resampler
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin

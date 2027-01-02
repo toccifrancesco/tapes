@@ -13,8 +13,9 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "tapes"
+rootProject.name = "claudio-tapes"
 
 include(":app")
 include(":core:design")
+include(":core:sound")
 include(":core:cloud")

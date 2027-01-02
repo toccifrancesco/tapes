@@ -11,6 +11,10 @@ object Names {
     fun automatic(profile: Profile, startedAt: Long, zone: ZoneId = ZoneId.systemDefault()): String =
         "${profile.label} ${stamp.format(Instant.ofEpochMilli(startedAt).atZone(zone))}"
 
+    private val ours = Regex("(${Profile.entries.joinToString("|") { it.label }}) \\d{4}-\\d\\d-\\d\\d \\d\\d\\.\\d\\d( cut)*( \\(\\d+\\))?\\.\\w+")
+    /** A file with a name of [automatic]'s: most likely made here, even if this phone has forgotten it. */
+    fun isOurs(file: String) = ours.matches(file)
+
     /** [base].[extension], or "base (1).extension" and so on if it's [taken]. */
     fun free(base: String, extension: String, taken: (String) -> Boolean): String {
         val end = if (extension.isEmpty()) "" else ".$extension"

@@ -1,5 +1,6 @@
 package dev.claudio.tapes.ui
 
+import dev.claudio.sound.ui.clock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +41,7 @@ import dev.claudio.design.TeType
 import dev.claudio.design.quietClickable
 import dev.claudio.tapes.TapesApp
 import dev.claudio.tapes.store.Tape
+import dev.claudio.tapes.store.TreeShelf
 import java.text.DateFormat
 import java.util.Date
 
@@ -53,6 +55,7 @@ fun SettingsScreen(app: TapesApp, act: Actions) {
     val trash by remember { app.db.tapes().trash() }.collectAsStateWithLifecycle(emptyList())
     val cloud by app.backup.state.collectAsStateWithLifecycle()
     val panel by app.backup.panel.collectAsStateWithLifecycle()
+    val here by app.reader.here.collectAsStateWithLifecycle()
     var sure by remember(page) { mutableStateOf(false) }
     fun up() { if (page == Page.All) act.go(Screen.List) else page = if (page == Page.Trash) Page.Files else Page.All }
     BackHandler { up() }
@@ -76,13 +79,14 @@ fun SettingsScreen(app: TapesApp, act: Actions) {
                     switch("Remember the place", "Where it was recorded, in the file and here. Copies you share leave it out.", p.place) { if (it) act.askPlace() else app.settings.place(false) }
                 }
                 Page.Words -> {
-                    Text("Speech becomes text on this phone. The languages are downloaded once and kept in Transcription models, in your recordings folder.", Modifier.padding(bottom = 10.dp), style = TeType.body, color = TeColors.Dim)
+                    Text("Speech becomes text on this phone. The languages are downloaded once and kept in Claudio models, a folder in Documents shared with the other claudio apps.", Modifier.padding(bottom = 10.dp), style = TeType.body, color = TeColors.Dim)
+                    SettingsRow("Folder", p.models?.lastPathSegment?.let(::folderName)?.let { if (it.endsWith("/${TreeShelf.MODELS}")) it else "$it/${TreeShelf.MODELS}" } ?: if (here.isNullOrEmpty()) "Asked with the first language" else "Still next to your recordings", value = if (p.models == null && !here.isNullOrEmpty()) "move them" else "change") { act.models() }
                     this@Column.Packs(app, act)
                 }
                 Page.Backup -> Cloud(app, cloud)
                 Page.Play -> switch("Pitch follows the speed", "Faster is higher and slower is lower, as on a real tape. Off, voices keep their pitch.", p.tape) { app.settings.tape(it) }
                 Page.Files -> {
-                    SettingsRow("Folder", p.folder?.lastPathSegment?.let(::folderName) ?: "None yet", value = "change") { act.folder() }
+                    SettingsRow("Folder", (p.home ?: p.folder?.lastPathSegment)?.let(::folderName) ?: "None yet", value = "change") { act.folder() }
                     SettingsRow("Trash", if (trash.isEmpty()) "Empty" else "${if (trash.size == 1) "1 recording" else "${trash.size} recordings"}, ${(trash.sumOf { it.size } / 1_000_000).let { if (it == 0L) "less than 1" else "$it" }} MB. Deleted after ${Tape.KEPT_DAYS} days", into = true) { page = Page.Trash }
                 }
                 Page.Trash -> {
@@ -131,4 +135,4 @@ private fun Cloud(app: TapesApp, s: CloudState) {
 private fun left(days: Int) = when (days) { 0 -> "Deleted the next time Tapes opens"; 1 -> "1 day left"; else -> "$days days left" }
 
 /** "primary:Recordings/Tapes" as people say it. */
-private fun folderName(id: String): String { val (where, path) = id.substringAfterLast("tree/").split(':', limit = 2).let { it[0] to it.getOrElse(1) { "" } }; return (if (where == "primary") "Phone" else "SD card") + " / " + path.ifEmpty { "everything" } }
+private fun folderName(id: String): String { val (where, path) = id.substringAfterLast("tree/").split(':', limit = 2).let { it[0] to it.getOrElse(1) { "" } }; return (if (where == "primary") "Phone" else "SD card") + if (path.isEmpty()) "" else "/$path" }

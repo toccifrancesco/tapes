@@ -1,4 +1,4 @@
-package dev.claudio.tapes.audio
+package dev.claudio.sound
 
 import kotlin.math.PI
 import kotlin.math.ceil

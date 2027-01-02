@@ -42,7 +42,7 @@ class RecordService : Service() {
     private suspend fun watch() {
         // The time runs by itself on the notification: only what changes it is told, not every level.
         combine(app.recorder.state, app.saving) { r, s -> r to s }
-            .distinctUntilChanged { a, b -> a.first.on == b.first.on && a.first.paused == b.first.paused && a.first.silenced == b.first.silenced && a.first.flags == b.first.flags && a.second.busy == b.second.busy }
+            .distinctUntilChanged { a, b -> a.first.on == b.first.on && a.first.paused == b.first.paused && a.first.silenced == b.first.silenced && a.first.marks == b.first.marks && a.second.busy == b.second.busy }
             .first { (r, s) -> if (r.on) show(r); !r.on && !s.busy }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -57,7 +57,7 @@ class RecordService : Service() {
         val state = when { !r.on -> "SAVING"; r.silenced -> "ON HOLD"; r.paused -> "PAUSED"; else -> "● REC" }
         val live = r.on && !r.paused && !r.silenced
         val n = notice.make(
-            R.layout.notif_recording, state, live, r.profile.name + when (r.flags) { 0 -> ""; 1 -> " · 1 FLAG"; else -> " · ${r.flags} FLAGS" }, 0xFFFF4F00.toInt(), r.profile.color, r.ms, live,
+            R.layout.notif_recording, state, live, r.profile.name + when (r.marks.size) { 0 -> ""; 1 -> " · 1 FLAG"; else -> " · ${r.marks.size} FLAGS" }, 0xFFFF4F00.toInt(), r.profile.color, r.ms, live,
             if (r.on) listOf((if (r.paused) "resume" else "pause") to PAUSE, "flag" to FLAG, "stop" to STOP) else emptyList(), ongoing = true,
         )
         if (Build.VERSION.SDK_INT >= 30) startForeground(ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) else startForeground(ID, n)

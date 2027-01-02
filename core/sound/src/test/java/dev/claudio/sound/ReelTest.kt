@@ -1,7 +1,5 @@
-package dev.claudio.tapes
+package dev.claudio.sound
 
-import dev.claudio.tapes.audio.Pcm
-import dev.claudio.tapes.audio.Reel
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
@@ -69,7 +67,7 @@ class ReelTest {
         val r = Reel(Tone(60)).apply { jumpTo(sr * 20L); playing = true }
         r.run(2.0); r.held = true
         val stop = r.run(.6); assertTrue(step(stop) < 700); assertEquals(0.0, r.velocity, .001); assertFalse(r.still)
-        // One turn back in two seconds: four seconds of sound.
+        // Four seconds of sound pulled back in two.
         val from = r.position
         r.run(2.0) { r.turn(-.04) }; r.run(.5)
         assertEquals(-4.0, (r.position - from) / sr, .02)
@@ -79,10 +77,10 @@ class ReelTest {
         val f = r.position; r.run(3.0); assertTrue((r.position - f) / sr in 2.0..8.0); assertTrue(r.still)
     }
 
-    @Test fun winding() {
-        val r = Reel(Tone(300)); r.wind = 1f; r.run(5.0); assertEquals(165.0, r.position / sr, 8.0)
-        r.wind = -.2f; val p = r.position; r.run(2.0); assertTrue(r.position < p)
-        r.wind = -1f; r.run(10.0); assertEquals(0.0, r.position, 0.0); r.wind = 0f; r.run(1.0); assertTrue(r.still)
+    /** Pulled as fast as a finger can, past the start: it stays there, still. */
+    @Test fun pulledPastTheStart() {
+        val r = Reel(Tone(300)).apply { jumpTo(sr * 20L) }; r.held = true
+        r.run(4.0) { r.turn(-.2) }; assertEquals(0.0, r.position, 0.0); r.held = false; r.run(1.0); assertEquals(0.0, r.position, 0.0); assertTrue(r.still)
     }
 
     @Test fun endAndWaiting() {

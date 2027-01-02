@@ -3,7 +3,16 @@
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
     <!-- Themed icon: the same shapes in one colour. -->
-    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="4.6" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M26,54a28,28 0 1,0 56,0a28,28 0 1,0 -56,0z" />
-    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="4.6" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M44,54a10,10 0 1,0 20,0a10,10 0 1,0 -20,0z" />
-    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="4.6" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M61.1,46.9L73.8,34.2" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M48.00,16.60h12.00v4.5h-12.00z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M38.40,23.00h31.20v4.5h-31.20z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M35.20,29.40h37.60v4.5h-37.60z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M44.40,35.80h19.20v4.5h-19.20z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M40.00,42.20h28.00v4.5h-28.00z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M46.80,48.60h14.40v4.5h-14.40z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M36.00,55.00h36.00v4.5h-36.00z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M42.40,61.40h23.20v4.5h-23.20z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M47.20,74.20h13.60v4.5h-13.60z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M41.60,80.60h24.80v4.5h-24.80z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M45.20,87.00h17.60v4.5h-17.60z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M0,68.45h108v3.2h-108z" />
 </vector>

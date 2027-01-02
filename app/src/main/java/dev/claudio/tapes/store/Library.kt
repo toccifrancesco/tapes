@@ -1,5 +1,12 @@
 package dev.claudio.tapes.store
 
+import dev.claudio.sound.Encoder
+import dev.claudio.sound.Mp3
+import dev.claudio.sound.Decoder
+import dev.claudio.sound.Resampler
+import dev.claudio.sound.Peaks
+import dev.claudio.sound.Flac
+import dev.claudio.sound.Codec
 import android.content.Context
 import android.content.Intent
 import android.media.MediaCodec
@@ -10,20 +17,15 @@ import android.media.MediaMuxer
 import android.net.Uri
 import android.util.Log
 import androidx.core.content.FileProvider
-import dev.claudio.tapes.audio.Decoder
-import dev.claudio.tapes.audio.Encoder
-import dev.claudio.tapes.audio.Mp3
-import dev.claudio.tapes.audio.Peaks
-import dev.claudio.tapes.audio.Resampler
-import dev.claudio.tapes.domain.Codec
 import dev.claudio.tapes.domain.Names
-import dev.claudio.tapes.take.Flac
 import dev.claudio.tapes.text.Asr
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -38,6 +40,7 @@ class Library(private val context: Context, private val db: () -> Db, private va
     private val dao get() = db().tapes()
     private val one = Mutex()
     private val looking = Mutex()
+    private val shaping = Mutex()
     private val _work = MutableStateFlow<Work?>(null)
     val work = _work.asStateFlow()
     private val temp = File(context.cacheDir, "work")
@@ -68,9 +71,31 @@ class Library(private val context: Context, private val db: () -> Db, private va
         }
     }
 
+    /** Of the files of [from], the ones that are Tapes' or that were given something here: not another app's sounds. */
+    private fun ours(from: TreeShelf): List<Found> {
+        val known = dao.all().filter { it.kind != null || it.color != 0 || it.flags.isNotEmpty() || dao.textNow(it.address) != null }.mapTo(HashSet()) { it.address }
+        return from.sounds().filter { it.address in known || Names.isOurs(it.name) }
+    }
+    /** How many recordings are still in [from], and how many sounds of others. */
+    suspend fun outside(from: TreeShelf): Pair<Int, Int> = io { val n = ours(from).size; n to from.sounds().size - n }
+
+    /** The recordings of [from], and its trash, into [to], with all that is known about them. Cut short, it can be done again. How many couldn't. */
+    suspend fun gather(from: TreeShelf, to: TreeShelf): Int = io {
+        looking.withLock {
+            var left = 0
+            for (trash in listOf(false, true)) for (f in if (trash) from.sounds(true) else ours(from)) try {
+                val at = from.move(f, to, trash)
+                dao.get(f.address)?.let { dao.moved(f.address, it.copy(address = at, name = to.name(at), here = true)) }
+            } catch (e: IOException) { Log.w("Tapes", "not moved", e); left++ }
+            if (left == 0) runCatching { from.dropEmpty(TreeShelf.TRASH) }
+            left
+        }
+    }
+
     /** A sound made elsewhere, or changed by others. */
     private fun meet(f: Found): Tape {
         val old = dao.get(f.address)
+        dao.forgetFine(f.address)
         val r = MediaMetadataRetriever()
         val ms = try {
             context.contentResolver.openFileDescriptor(Uri.parse(f.address), "r")?.use { r.setDataSource(it.fileDescriptor); r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() } ?: 0
@@ -78,12 +103,19 @@ class Library(private val context: Context, private val db: () -> Db, private va
         return old?.copy(name = f.name, size = f.size, modified = f.modified, ms = ms, wave = null, here = true) ?: Tape(f.address, f.name, f.size, f.modified, "", f.modified, ms)
     }
 
-    /** The waveform of a sound that has none yet: it has to be heard whole once. */
-    suspend fun wave(t: Tape) = io {
-        if (t.wave != null) return@io
-        val peaks = ByteArrayOutputStream()
-        val ch = decode(t.address, 0, Long.MAX_VALUE) { rate, ch -> val p = Peaks(rate, ch, peaks::write); { s, n -> p.add(s, n * ch) } }
-        dao.wave(t.address, Tape.wave(peaks.toByteArray(), ch))
+    /** The shape of a sound, in fine steps. One that has none yet has to be heard whole once. */
+    suspend fun fine(t: Tape): ByteArray = io {
+        dao.fine(t.address)?.let { return@io it.peaks }
+        // One at a time, and not for who has gone away in the meantime.
+        shaping.withLock {
+            dao.fine(t.address)?.let { return@withLock it.peaks }
+            val peaks = ByteArrayOutputStream(); val on = currentCoroutineContext()
+            val ch = decode(t.address, 0, Long.MAX_VALUE) { rate, ch -> val p = Peaks(rate, ch, peaks::write); { s, n -> on.ensureActive(); p.add(s, n * ch) } }
+            val all = peaks.toByteArray(); val fine = Tape.fine(all, ch)
+            // It may have changed name while it was being heard.
+            if (dao.get(t.address) != null) { dao.put(Fine(t.address, fine)); if (dao.get(t.address)?.wave == null) dao.wave(t.address, Tape.wave(all, ch)) }
+            fine
+        }
     }
 
     /** For the backup, by name. */
@@ -133,7 +165,7 @@ class Library(private val context: Context, private val db: () -> Db, private va
     }
 
     /** For good, from the trash. */
-    suspend fun delete(t: Tape) = io { check(t.trashed); shelf().delete(t.address); dao.forget(t.address); dao.forgetText(t.address) }
+    suspend fun delete(t: Tape) = io { check(t.trashed); shelf().delete(t.address); dao.forget(t.address); dao.forgetText(t.address); dao.forgetFine(t.address) }
 
     /** An MP3 next to it, checked; then the original goes to the trash, if it isn't wanted. */
     suspend fun mp3(t: Tape, keep: Boolean) = job("Making the MP3") { out, tell ->
@@ -150,6 +182,7 @@ class Library(private val context: Context, private val db: () -> Db, private va
         if (frames == 0L || made < frames * 1000 / rate - 200) throw IOException("the MP3 came out short: $made ms of ${frames * 1000 / rate}")
         val to = keepAs(out, t.title, Codec.MP3, t.copy(ms = made))
         dao.textNow(t.address)?.let { dao.put(it.copy(address = to)) }
+        dao.fine(t.address)?.let { dao.put(Fine(to, it.peaks)) }
         if (!keep) trash(t)
         to
     }
@@ -240,7 +273,7 @@ class Library(private val context: Context, private val db: () -> Db, private va
                 e?.finish()
             }
             out.outputStream().use { o ->
-                o.write(if (codec == Codec.FLAC) Flac.head(info ?: throw IOException("no sound"), counter!!.samples, listOfNotNull(t.place?.let { "LOCATION" to Flac.placeText(it) })) else Mp3.tag(t.title, t.startedAt))
+                o.write(if (codec == Codec.FLAC) Flac.head(info ?: throw IOException("no sound"), counter!!.samples, listOfNotNull(t.place?.let { "LOCATION" to Flac.placeText(it.latitude, it.longitude) })) else Mp3.tag(t.title, t.startedAt))
                 sound.inputStream().use { it.copyTo(o, 1 shl 18) }
             }
         } finally { e?.release(); sound.delete() }

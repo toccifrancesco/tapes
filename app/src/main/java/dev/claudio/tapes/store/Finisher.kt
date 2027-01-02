@@ -1,13 +1,13 @@
 package dev.claudio.tapes.store
 
+import dev.claudio.sound.Mp3
+import dev.claudio.sound.Flac
+import dev.claudio.sound.Codec
 import android.media.MediaCodec
 import android.media.MediaFormat
 import android.media.MediaMuxer
-import dev.claudio.tapes.audio.Mp3
-import dev.claudio.tapes.domain.Codec
 import dev.claudio.tapes.domain.Names
 import dev.claudio.tapes.take.DamagedTake
-import dev.claudio.tapes.take.Flac
 import dev.claudio.tapes.take.TakeReader
 import dev.claudio.tapes.take.TakeSummary
 import java.io.File
@@ -33,7 +33,7 @@ class Finisher(private val work: File, private val keep: (Finished) -> Unit) {
             if (summary == null || summary.buffers == 0 || summary.codec == null && summary.header.codec != Codec.MP3) { gone(take, note); return null }
             val codec = summary.header.codec
             val base = Names.automatic(summary.header.profile, summary.header.startedAt)
-            val samples = when (codec) { Codec.AAC -> m4a(take, summary, built); Codec.FLAC -> flac(take, summary, built); Codec.MP3 -> mp3(take, summary, built, base) }
+            val samples = when (codec) { Codec.AAC -> m4a(take, summary, built); Codec.FLAC -> flac(take, summary, built); Codec.MP3 -> mp3(take, summary, built, base); Codec.OPUS -> throw IOException("Tapes doesn't record in Opus") }
 
             val ours = runCatching { note.readText() }.getOrNull()?.takeIf { it.isNotEmpty() && shelf.exists(it) }
             val address = shelf.add(built, base, codec.extension, codec.fileMime, ours) { note.writeText(it) }
@@ -77,7 +77,7 @@ class Finisher(private val work: File, private val keep: (Finished) -> Unit) {
         if (counter.samples == 0L) throw DamagedTake("no FLAC frames")
         val comments = buildList {
             add("DATE" to Instant.ofEpochMilli(s.header.startedAt).toString())
-            s.place?.let { add("LOCATION" to Flac.placeText(it)) }
+            s.place?.let { add("LOCATION" to Flac.placeText(it.latitude, it.longitude)) }
         }
         to.outputStream().buffered(1 shl 16).use { out ->
             out.write(Flac.head(info, counter.samples, comments))

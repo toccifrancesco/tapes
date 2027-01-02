@@ -1,4 +1,4 @@
-package dev.claudio.tapes.audio
+package dev.claudio.sound
 
 import android.content.Context
 import android.media.AudioFormat
@@ -26,7 +26,9 @@ import kotlin.math.roundToLong
  * The packets go to Android's codec service many at once: each trip there and back takes some 5 ms on the CMF Phone 2 Pro, and with
  * one packet per trip an AAC file is read at 4 times its speed instead of 100 (measured, 2026-12-30). Before Android 15 it's one each.
  */
-class Decoder(context: Context, uri: Uri) : Closeable {
+class Decoder(open: (MediaExtractor) -> Unit) : Closeable {
+    constructor(context: Context, uri: Uri) : this({ x -> context.contentResolver.openFileDescriptor(uri, "r")?.use { x.setDataSource(it.fileDescriptor) } ?: throw IOException("no file") })
+
     private val x = MediaExtractor()
     private val mc: MediaCodec
     private val thread = HandlerThread("codec").apply { start() }
@@ -35,6 +37,7 @@ class Decoder(context: Context, uri: Uri) : Closeable {
     private val many: Boolean
     private var fed = false
     private var float = false
+    private var double = false
     /** Where the next piece starts, counting; -1 after a jump. */
     private var counted = -1L
     private var real: Int
@@ -53,7 +56,7 @@ class Decoder(context: Context, uri: Uri) : Closeable {
 
     init {
         try {
-            context.contentResolver.openFileDescriptor(uri, "r")?.use { x.setDataSource(it.fileDescriptor) } ?: throw IOException("no file")
+            open(x)
             val track = (0 until x.trackCount).firstOrNull { x.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true } ?: throw IOException("no sound in it")
             x.selectTrack(track)
             format = x.getTrackFormat(track)
@@ -102,22 +105,40 @@ class Decoder(context: Context, uri: Uri) : Closeable {
             is Shape -> {
                 float = e.format.containsKey(MediaFormat.KEY_PCM_ENCODING) && e.format.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
                 real = e.format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                // Some old AAC says half the rate it has.
+                double = e.format.containsKey(MediaFormat.KEY_SAMPLE_RATE) && e.format.getInteger(MediaFormat.KEY_SAMPLE_RATE) == rate * 2
             }
             is Room -> if (!fed) feed(e.index)
             is Sound -> {
                 val b = mc.getOutputBuffer(e.index)!!.order(ByteOrder.nativeOrder())
                 b.position(e.offset).limit(e.offset + e.size)
-                val all = if (float) b.asFloatBuffer().let { f -> ShortArray(f.remaining()) { (f.get() * 32767).toInt().coerceIn(-32768, 32767).toShort() } } else b.asShortBuffer().let { s -> ShortArray(s.remaining()).also(s::get) }
+                val raw = if (float) b.asFloatBuffer().let { f -> ShortArray(f.remaining()) { (f.get() * 32767).toInt().coerceIn(-32768, 32767).toShort() } } else b.asShortBuffer().let { s -> ShortArray(s.remaining()).also(s::get) }
                 mc.releaseOutputBuffer(e.index, false)
-                val n = all.size / real
+                val all = if (real == channels) raw else mixed(raw, real, channels)
+                val n = if (double) all.size / channels / 2 else all.size / channels
+                if (double) for (i in 0 until n * channels) { val k = i / channels * 2 * channels + i % channels; all[i] = ((all[k] + all[k + channels]) / 2).toShort() }
                 // Android's times are exact only at the start of a packet, and a batch can start in the middle of one.
                 val told = (e.us * rate / 1e6).roundToLong()
                 val at = if (counted < 0 || abs(told - counted) > rate / 5) told else counted
                 counted = at + n
-                if (n > 0) use(at, if (real == channels) all else ShortArray(n * channels) { all[it / channels * real + it % channels] }, n)
+                if (n > 0) use(at, all, n)
                 if (e.last) return false
                 if (n > 0) return true
             }
+        }
+    }
+
+    companion object {
+        /** The voices of a film are in the middle, and its room behind: they go to both sides, not away. [from] channels in Android's order: left, right, middle, low, and the others by pairs. */
+        fun mixed(s: ShortArray, from: Int, to: Int): ShortArray {
+            val n = s.size / from
+            if (from <= to) return ShortArray(n * to) { s[it / to * from + minOf(it % to, from - 1)] }
+            if (to != 2) return ShortArray(n * to) { i -> val k = i / to * from; var v = 0; for (c in 0 until from) v += s[k + c]; (v / from).toShort() }
+            val gain = Array(from) { c -> when { c == 0 -> 1f to 0f; c == 1 -> 0f to 1f; c == 2 && from != 4 -> .71f to .71f; c == 3 && from >= 6 -> 0f to 0f; (c - if (from >= 6) 4 else if (from == 4) 2 else 3) % 2 == 0 -> .71f to 0f; else -> 0f to .71f } }
+            val k = 1 / maxOf(gain.sumOf { it.first.toDouble() }, gain.sumOf { it.second.toDouble() }).toFloat()
+            val out = ShortArray(n * 2)
+            for (i in 0 until n) { var l = 0f; var r = 0f; for (c in 0 until from) { val v = s[i * from + c]; l += v * gain[c].first; r += v * gain[c].second }; out[i * 2] = (l * k).toInt().toShort(); out[i * 2 + 1] = (r * k).toInt().toShort() }
+            return out
         }
     }
 

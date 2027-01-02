@@ -13,6 +13,9 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
+    <!-- To ask Explore for a folder, when it is installed. -->
+    <queries><package android:name="dev.claudio.explore" /></queries>
+
     <application
         android:name=".TapesApp"
         android:allowBackup="false"

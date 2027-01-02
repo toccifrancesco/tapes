@@ -1,5 +1,10 @@
 package dev.claudio.tapes.ui
 
+import dev.claudio.sound.ui.Key
+import dev.claudio.sound.ui.Glyph
+import dev.claudio.sound.ui.KeyGrey
+import dev.claudio.sound.Player
+import dev.claudio.sound.ui.frames
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -160,7 +165,7 @@ private fun Start(app: TapesApp, t: Tape, here: Set<String>?, trouble: String?, 
         if (silent) Text("Nobody was heard speaking here.", style = TeType.body, color = TeColors.White)
         if (here == null) return@Column
         if (packs.isEmpty()) {
-            Text("Turns speech into text, on this phone: the recording goes nowhere. It needs a language, downloaded once, about 38 MB. It is kept in Transcription models, in your recordings folder.", style = TeType.body, color = TeColors.White)
+            Text("Turns speech into text, on this phone: the recording goes nowhere. It needs a language, downloaded once, about 38 MB. It is kept in Claudio models, a folder shared with the other claudio apps: the next page asks where, and Documents is a good place.", style = TeType.body, color = TeColors.White)
             Packs(app, act, few = true)
         } else {
             TeButton("Transcribe", { begun(); act.read(t) }, color = Color(t.shade), filled = true)

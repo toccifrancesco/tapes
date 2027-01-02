@@ -1,5 +1,6 @@
 package dev.claudio.tapes
 
+import dev.claudio.sound.Encoder
 import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
@@ -7,7 +8,6 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import dev.claudio.tapes.audio.Encoder
 import dev.claudio.tapes.domain.Place
 import dev.claudio.tapes.domain.Profile
 import dev.claudio.tapes.store.Finished
@@ -67,7 +67,7 @@ class EngineTest {
         val f = File(dir, "1798658400000.take")
         TakeWriter(f, TakeHeader(p, p.rate, p.channels, 1_798_658_400_000)).use { w ->
             place?.let(w::place)
-            val e = Encoder.of(p.codec, p.rate, p.channels, p.bitrate, w::codec, w::audio)
+            val e = Encoder.of(p.codec, p.rate, p.channels, p.bitrate, w::codec, frames = w::audio)
             val step = p.rate / 25 * p.channels
             for (i in pcm.indices step step) { val b = pcm.copyOfRange(i, minOf(pcm.size, i + step)); e.feed(b, b.size) }
             w.flag(p.rate * 2L)

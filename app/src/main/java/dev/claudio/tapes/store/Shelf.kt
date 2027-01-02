@@ -43,10 +43,17 @@ private fun sum(s: InputStream): ByteArray {
 /** A file as the folder shows it. */
 data class Found(val address: String, val name: String, val size: Long, val modified: Long)
 
-/** A folder picked in Android's own picker. */
-class TreeShelf(private val context: Context, private val tree: Uri) : Shelf {
+/** A folder picked in Android's own picker, or [home], one inside it. */
+class TreeShelf(private val context: Context, private val tree: Uri, home: String? = null) : Shelf {
     private val cr get() = context.contentResolver
-    private val root: Uri = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+    private val id = home ?: DocumentsContract.getTreeDocumentId(tree)
+    private val root: Uri = DocumentsContract.buildDocumentUriUsingTree(tree, id)
+
+    /** What the folder itself is called. */
+    fun folderName(): String = name(root.toString())
+
+    /** [NAME], a folder of Tapes' own in here. Its id, to be a shelf itself. */
+    fun own(): String = attempt("own folder") { DocumentsContract.getDocumentId(folder(NAME, make = true) ?: throw IOException("can't make $NAME")) }
 
     override fun create(name: String, mime: String): String =
         (attempt("create") { DocumentsContract.createDocument(cr, root, mime, name) }).toString()
@@ -64,7 +71,7 @@ class TreeShelf(private val context: Context, private val tree: Uri) : Shelf {
     override fun name(address: String): String = attempt("name") { cr.query(Uri.parse(address), arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } }
 
     override fun names(): Set<String> = attempt("list") {
-        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
         cr.query(children, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { c -> buildSet { while (c.moveToNext()) c.getString(0)?.let(::add) } }
     }
 
@@ -85,7 +92,7 @@ class TreeShelf(private val context: Context, private val tree: Uri) : Shelf {
 
     /** A folder of ours next to the recordings. */
     private fun folder(name: String, make: Boolean, hide: Boolean = false): Uri? {
-        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
         val there = cr.query(children, arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE), null, null, null)?.use { c ->
             var id: String? = null; while (c.moveToNext()) if (c.getString(1) == name && c.getString(2) == Document.MIME_TYPE_DIR) id = c.getString(0); id
         }
@@ -96,18 +103,31 @@ class TreeShelf(private val context: Context, private val tree: Uri) : Shelf {
     }
     private fun trash(make: Boolean) = folder(TRASH, make, hide = true)
 
-    /** The languages downloaded, by file name. */
-    fun models(): List<Found> = attempt("models") {
-        val f = folder(MODELS, false) ?: return emptyList()
-        cr.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(f)), arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED), null, null, null)?.use { c ->
-            buildList { while (c.moveToNext()) add(Found(DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)).toString(), c.getString(1).orEmpty(), c.getLong(2), c.getLong(3))) }
-        }
-    }
+    private fun inside(f: Uri): List<Found> = cr.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(f)), arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED), null, null, null)?.use { c ->
+        buildList { while (c.moveToNext()) add(Found(DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)).toString(), c.getString(1).orEmpty(), c.getLong(2), c.getLong(3))) }
+    }.orEmpty()
+
+    /** Where models are in here: the folder itself if it is the suite's, or the one of that name in it. */
+    private fun models(name: String, make: Boolean): Uri? = if (folderName() == name) root else folder(name, make)
+    /** The models in [name], by file name. */
+    fun models(name: String): List<Found> = attempt("models") { models(name, false)?.let(::inside).orEmpty() }
 
     /** In place of one with the same name, if it was there. */
-    fun addModel(name: String, from: File) {
-        val there = models().firstOrNull { it.name == name }?.address
-        write(there ?: attempt("model") { DocumentsContract.createDocument(cr, folder(MODELS, true) ?: throw IOException("no folder"), OTHER, name) }.toString(), from)
+    fun addModel(name: String, file: String, from: File): String {
+        val there = models(name).firstOrNull { it.name == file }?.address
+        return (there ?: attempt("model") { DocumentsContract.createDocument(cr, models(name, true) ?: throw IOException("no folder"), OTHER, file) }.toString()).also { write(it, from) }
+    }
+
+    /** One of Tapes' own folders, if nothing is left in it but the mark that hides it. */
+    fun dropEmpty(name: String) { attempt("empty") { folder(name, false)?.let { f -> if (inside(f).all { it.name == ".nomedia" }) DocumentsContract.deleteDocument(cr, f) }; true } }
+
+    /** To [to], a folder in the same tree, or to its [trash]. Never over another file: it takes a free name first. */
+    fun move(f: Found, to: TreeShelf, trash: Boolean): String = attempt("move") {
+        val from = if (trash) trash(false) ?: throw IOException("no trash") else root
+        val there = if (trash) to.trash(true) ?: throw IOException("no trash") else to.root
+        val taken = to.sounds(trash).mapTo(HashSet()) { it.name.lowercase() }; val here = sounds(trash).mapTo(HashSet()) { it.name.lowercase() }
+        val free = Names.free(f.name.substringBeforeLast('.'), f.name.substringAfterLast('.', "")) { it.lowercase() in taken || it.lowercase() in here && it != f.name }
+        DocumentsContract.moveDocument(cr, if (free == f.name) Uri.parse(f.address) else Uri.parse(rename(f.address, free)), from, there)?.toString()
     }
 
     /** Into the trash, a folder next to the recordings, or [back] out of it. Never over another file: it takes a free name first. */
@@ -127,8 +147,13 @@ class TreeShelf(private val context: Context, private val tree: Uri) : Shelf {
     private inline fun <T : Any> attempt(what: String, body: () -> T?): T = try { body() ?: throw IOException("$what: nothing") } catch (e: IOException) { throw e } catch (e: Exception) { throw IOException(what, e) }
 
     companion object {
+        /** The folder of its own, in Recordings. */
+        const val NAME = "Tapes"
         const val TRASH = "Tapes trash"
-        const val MODELS = "Transcription models"
+        /** The whole suite's, in Documents: an app finds there what another has downloaded. */
+        const val MODELS = "Claudio models"
+        /** Where the languages were until 0.1.2, next to the recordings. */
+        const val OLD_MODELS = "Transcription models"
         private const val OTHER = "application/octet-stream"
         private val SOUNDS = setOf("m4a", "flac", "mp3", "wav", "ogg", "opus", "aac", "amr", "3gp", "oga")
     }

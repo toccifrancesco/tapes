@@ -1,4 +1,4 @@
-package dev.claudio.tapes.audio
+package dev.claudio.sound
 
 import kotlin.math.abs
 import kotlin.math.exp
@@ -29,9 +29,7 @@ class Reel(private val pcm: Pcm) {
     @Volatile var speed = 1f
     /** Off: like a real tape, faster is higher. */
     @Volatile var kept = true
-    /** From -1 to 1: the rocker. */
-    @Volatile var wind = 0f
-    /** A finger is on the disc. */
+    /** A finger is on the tape. */
     @Volatile var held = false
     private var turned = 0.0
     private var jump = -1L
@@ -41,9 +39,6 @@ class Reel(private val pcm: Pcm) {
         private set
     /** 1 is the normal speed, negative is backwards. */
     @Volatile var velocity = 0.0
-        private set
-    /** In turns, for the eye: it doesn't follow the fastest winding. */
-    @Volatile var angle = 0.0
         private set
     /** It came to the end by itself. Whoever reads it puts it back. */
     @Volatile var ended = false
@@ -57,23 +52,22 @@ class Reel(private val pcm: Pcm) {
     private val near = ShortArray((block + 2 * seek + 1) * ch)
     private var wide = ShortArray(0)
 
-    /** The finger moved the disc by [seconds] of sound. */
+    /** The finger pulled the tape by [seconds] of sound. */
     @Synchronized fun turn(seconds: Double) { turned += seconds }
     @Synchronized fun jumpTo(frame: Long) { jump = frame }
     @Synchronized private fun takeTurn() = turned.also { turned = 0.0 }
     @Synchronized private fun takeJump() = jump.also { jump = -1 }
 
-    val still get() = !playing && !held && wind == 0f && velocity == 0.0 && synchronized(this) { jump < 0 }
+    val still get() = !playing && !held && velocity == 0.0 && synchronized(this) { jump < 0 }
 
     /** The next [block] of sound. False if it had to be silent because the sound wasn't ready: then nothing moved. */
     fun next(out: ShortArray): Boolean {
         takeJump().let { if (it >= 0) { position = it.coerceIn(0, pcm.frames).toDouble(); gain = 0.0 } }
         val dt = block.toDouble() / pcm.rate
-        val steady = playing && !held && wind == 0f
+        val steady = playing && !held
         val aim: Double; val tau: Double
         when {
             held -> { aim = takeTurn() / dt; tau = .05; soft = if (abs(velocity) > 2.5) FLICK else LET_GO }
-            wind != 0f -> { aim = sign(wind) * (1.0 + wind * wind * 34); tau = .1; soft = LET_GO }
             playing -> { aim = if (kept) 1.0 else speed.toDouble(); tau = soft }
             else -> { aim = 0.0; tau = if (soft == FLICK) FLICK else STOP }
         }
@@ -81,13 +75,12 @@ class Reel(private val pcm: Pcm) {
         var v1 = v0 + (aim - v0) * (1 - exp(-dt / tau))
         if (steady && abs(v1 - aim) < .01) { v1 = aim; soft = LET_GO }
         // Friction: or it would crawl for seconds before it stops.
-        if (aim == 0.0 && !held && wind == 0f) v1 = sign(v1) * maxOf(0.0, abs(v1) - .5 * dt)
+        if (aim == 0.0 && !held) v1 = sign(v1) * maxOf(0.0, abs(v1) - .5 * dt)
         if (aim == 0.0 && abs(v1) < .01 && !held) { v1 = 0.0; soft = LET_GO }
 
         val ready = if (steady && v0 == aim && kept && speed != 1f) stretched(out) else if (maxOf(abs(v0), abs(v1)) > 4) skimmed(out, v0, v1) else played(out, v0, v1)
         if (!ready && steady) { out.fill(0); return false }
         velocity = v1
-        angle += (if (steady && kept && v0 == aim) speed.toDouble() else (v0 + v1) / 2).coerceIn(-7.0, 7.0) * dt / TURN_S
         if (position <= 0 && v1 < 0) { position = 0.0; velocity = 0.0 }
         if (position >= pcm.frames) { position = pcm.frames.toDouble(); velocity = 0.0; if (playing) { playing = false; if (!held) ended = true } }
         return true
@@ -107,7 +100,7 @@ class Reel(private val pcm: Pcm) {
         val count = (abs(span) + block * abs(v1 - v0) + 8).toInt()
         if (wide.size < count * ch) wide = ShortArray(count * ch)
         val ok = pcm.read(from, count, wide)
-        if (!ok && playing && !held && wind == 0f) return false
+        if (!ok && playing && !held) return false
         var p = position
         for (i in 0 until block) {
             val v = v0 + (v1 - v0) * i / block
@@ -128,7 +121,7 @@ class Reel(private val pcm: Pcm) {
     /** Where it turns round inside the block, if it does. */
     private fun turnBack(v0: Double, v1: Double): Double = if (v0 * v1 >= 0) 0.0 else block * v0 * v0 / (2 * (v0 - v1))
 
-    /** Winding: short tastes of what goes by, quieter. */
+    /** Thrown or pulled fast: short tastes of what goes by, quieter. */
     private fun skimmed(out: ShortArray, v0: Double, v1: Double): Boolean {
         val back = v1 < 0
         val count = block * 3
@@ -176,8 +169,6 @@ class Reel(private val pcm: Pcm) {
     }
 
     companion object {
-        /** One turn of the disc. */
-        const val TURN_S = 4.0
         private const val STOP = .16
         private const val LET_GO = .22
         private const val FLICK = .8

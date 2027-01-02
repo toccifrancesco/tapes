@@ -1,4 +1,4 @@
-package dev.claudio.tapes.audio
+package dev.claudio.sound
 
 import kotlin.math.PI
 import kotlin.math.abs
@@ -73,4 +73,18 @@ class Ring(size: Int) {
     }
 
     fun clear() { at = 0; full = false }
+}
+
+/** The last seconds of [Peaks], the louder channel, by how many came before them. One writes, one reads. */
+class Trail {
+    private val data = ByteArray(SIZE)
+    @Volatile var count = 0
+        private set
+
+    fun add(v: Int) { data[count % SIZE] = v.toByte(); count++ }
+    fun clear() { count = 0 }
+    /** From 0 to 255, or -1 if it is too old or still to come. */
+    operator fun get(i: Int): Int = if (i < 0 || i >= count || i < count - SIZE + 4) -1 else data[i % SIZE].toInt() and 255
+
+    private companion object { const val SIZE = Peaks.PER_SECOND * 30 }
 }

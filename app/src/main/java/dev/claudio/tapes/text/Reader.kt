@@ -35,10 +35,10 @@ import kotlin.coroutines.coroutineContext
 data class Reading(val address: String, val done: Float = 0f, val words: List<Word> = emptyList(), val trouble: String? = null)
 
 /**
- * Speech to text, all on the phone. Its languages are downloaded once, into `Transcription models` in the recordings folder. Other
- * apps can write there, so a file is checked against the fingerprint this app was made with every time it is unpacked for use.
+ * Speech to text, all on the phone. Its languages are downloaded once, into the suite's folder for models ([shelf]); until 0.1.2 they were
+ * next to the recordings ([old]), and are found there too until they are moved. Other apps can write there, so a file is checked against the fingerprint this app was made with every time it is unpacked for use.
  */
-class Reader(private val context: Context, private val scope: CoroutineScope, private val db: () -> Db, private val shelf: () -> TreeShelf?, private val library: Library) {
+class Reader(private val context: Context, private val scope: CoroutineScope, private val db: () -> Db, private val shelf: () -> TreeShelf?, private val old: () -> TreeShelf?, private val library: Library) {
     /** One thread, kept: TinyASR moves the one it works on to the fast cores. */
     private val thread = Executors.newSingleThreadExecutor { Thread(it, "text") }.asCoroutineDispatcher()
     private val _now = MutableStateFlow<Reading?>(null)
@@ -56,7 +56,33 @@ class Reader(private val context: Context, private val scope: CoroutineScope, pr
     private val unpacked = File(context.cacheDir, "models")
 
     fun look() { scope.launch(Dispatchers.IO) { _here.value = there().keys } }
-    private fun there() = runCatching { shelf()?.models() }.getOrNull().orEmpty().filter { f -> (Languages.Packs + Languages.Base).any { it.file == f.name && it.size == f.size } }.associateBy { it.name }
+    private val all = Languages.Packs + Languages.Base
+    private fun known(l: List<dev.claudio.tapes.store.Found>) = l.filter { f -> all.any { it.file == f.name && it.size == f.size } }.associateBy { it.name }
+    private fun before() = runCatching { old()?.models(TreeShelf.OLD_MODELS) }.getOrNull().orEmpty().let(::known)
+    private fun there() = before() + runCatching { shelf()?.models(TreeShelf.MODELS) }.getOrNull().orEmpty().let(::known)
+
+    /** What was downloaded next to the recordings goes in the suite's folder: copied, read back, and only then taken away from there. */
+    fun gather() { scope.launch(Dispatchers.IO) {
+        one.withLock { try {
+            val to = shelf() ?: return@withLock; val from = old() ?: return@withLock
+            val got = known(to.models(TreeShelf.MODELS))
+            for ((name, f) in before()) {
+                if (name !in got) {
+                    val t = File(context.cacheDir, "moving.tmp"); val p = all.first { it.file == name }
+                    try {
+                        from.read(f.address).use { i -> t.outputStream().use { i.copyTo(it, 1 shl 17) } }
+                        // Spoilt: it isn't worth moving, and it will be downloaded again.
+                        if (sum(t.inputStream()) == p.sum) { val a = to.addModel(TreeShelf.MODELS, name, t); if (sum(to.read(a)) != p.sum) throw IOException("the copy doesn't match") }
+                    } finally { t.delete() }
+                }
+                from.delete(f.address)
+            }
+            from.dropEmpty(TreeShelf.OLD_MODELS)
+        } catch (e: Exception) { Log.w("Tapes", "models", e); _trouble.value = "Some languages are still next to the recordings" } }
+        _here.value = there().keys
+    } }
+
+    private fun sum(s: InputStream): String { val d = MessageDigest.getInstance("SHA-256"); s.use { i -> val b = ByteArray(1 shl 17); while (true) { val k = i.read(b); if (k < 0) break; d.update(b, 0, k) } }; return hex(d) }
 
     /** The pack, and what every pack needs. */
     fun get(pack: Piece) {
@@ -66,12 +92,12 @@ class Reader(private val context: Context, private val scope: CoroutineScope, pr
         scope.launch(Dispatchers.IO) {
             try {
                 one.withLock {
-                    val shelf = shelf() ?: throw IOException("Choose the recordings folder first")
+                    val shelf = shelf() ?: throw IOException("Choose the folder for the languages first")
                     val missing = (Languages.Base + pack).filter { it.file !in there() }
                     val all = missing.sumOf { it.size }.coerceAtLeast(1); var before = 0L
                     for (p in missing) {
                         val f = download(p) { n -> _coming.update { it + (pack.file to (before + n).toFloat() / all) } }
-                        shelf.addModel(p.file, f); f.delete(); before += p.size
+                        shelf.addModel(TreeShelf.MODELS, p.file, f); f.delete(); before += p.size
                     }
                 }
             } catch (e: Exception) { Log.w("Tapes", "download", e); _trouble.value = "The download stopped: ${e.message}" } finally { _coming.update { it - pack.file }; _here.value = there().keys }
@@ -98,12 +124,11 @@ class Reader(private val context: Context, private val scope: CoroutineScope, pr
             } finally { c.disconnect() }
         }
         if (f.length() < p.size) throw IOException("it came only in part, try again to go on")
-        val d = MessageDigest.getInstance("SHA-256"); f.inputStream().use { i -> val b = ByteArray(1 shl 17); while (true) { val k = i.read(b); if (k < 0) break; d.update(b, 0, k) } }
-        if (hex(d) != p.sum) { f.delete(); throw IOException("the file isn't the right one") }
+        if (sum(f.inputStream()) != p.sum) { f.delete(); throw IOException("the file isn't the right one") }
         return f
     }
 
-    fun remove(pack: Piece) { scope.launch(Dispatchers.IO) { one.withLock { runCatching { val s = shelf(); there()[pack.file]?.let { s?.delete(it.address) } }; File(unpacked, pack.sum).delete() }; _here.value = there().keys } }
+    fun remove(pack: Piece) { scope.launch(Dispatchers.IO) { one.withLock { runCatching { before()[pack.file]?.let { old()?.delete(it.address) }; there()[pack.file]?.let { shelf()?.delete(it.address) } }; File(unpacked, pack.sum).delete() }; _here.value = there().keys } }
 
     /** Ready to be read, in the app's own cache. */
     private fun unpack(p: Piece): File {

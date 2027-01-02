@@ -1,10 +1,10 @@
-package dev.claudio.tapes.audio
+package dev.claudio.sound
 
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.time.Instant
 
-/** Android has no MP3 encoder. This is LAME, a small library of its own: see `native/`. */
+/** Android has no MP3 encoder. This is LAME, a small library of its own: see `core/sound/native`. */
 class Mp3(rate: Int, private val channels: Int, kbps: Int) : AutoCloseable {
     private var lame = try { open(rate, channels, kbps) } catch (e: UnsatisfiedLinkError) { throw IOException("no MP3 on this kind of phone", e) }.also { if (it == 0L) throw IOException("MP3 can't be made of $rate Hz, $channels channels") }
     private val out = ByteArray(STEP * 5 / 4 + 7_200)
@@ -23,7 +23,7 @@ class Mp3(rate: Int, private val channels: Int, kbps: Int) : AutoCloseable {
 
     companion object {
         private const val STEP = 1152 * 4
-        init { runCatching { System.loadLibrary("tapesmp3") } }
+        init { runCatching { System.loadLibrary("claudiomp3") } }
         @JvmStatic private external fun open(rate: Int, channels: Int, kbps: Int): Long
         @JvmStatic private external fun encode(lame: Long, sound: ShortArray, from: Int, frames: Int, out: ByteArray): Int
         @JvmStatic private external fun flush(lame: Long, out: ByteArray): Int

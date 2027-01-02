@@ -14,8 +14,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import dev.claudio.design.ClaudioTheme
+import dev.claudio.tapes.store.AskFolder
 import dev.claudio.tapes.system.RecordService
 import dev.claudio.tapes.system.PlayService
+import dev.claudio.tapes.system.WorkService
+import dev.claudio.tapes.text.Piece
 import dev.claudio.tapes.ui.Host
 import dev.claudio.tapes.ui.Root
 import dev.claudio.tapes.ui.Screen
@@ -23,12 +26,21 @@ import dev.claudio.tapes.ui.Screen
 class MainActivity : ComponentActivity(), Host {
     private val app get() = application as TapesApp
 
-    private val folder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+    private val folder = registerForActivityResult(AskFolder()) { uri ->
         if (uri != null) {
             contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            app.settings.folder(uri)
-            app.save()
+            app.chose(uri)
         }
+    }
+    /** What to download once there is a folder for it. */
+    private var wanted: Piece? = null
+    private val models = registerForActivityResult(AskFolder()) { uri ->
+        if (uri != null) {
+            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            app.settings.models(uri); app.reader.gather()
+            wanted?.let { app.reader.get(it); WorkService.start(app) }
+        }
+        wanted = null
     }
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { if (allowed()) begin() }
     private val where = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { app.settings.place(app.locator.allowed) }
@@ -72,7 +84,9 @@ class MainActivity : ComponentActivity(), Host {
 
     override fun askPlace() { if (app.locator.allowed) app.settings.place(true) else where.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)) }
 
-    override fun folder() = folder.launch(DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Recordings") as Uri)
+    override fun folder() = folder.launch(at("Recordings"))
+    override fun models(then: Piece?) { wanted = then; models.launch(at("Documents")) }
+    private fun at(name: String): Uri = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:${intent.getStringExtra("at").takeIf { BuildConfig.BUILD_TYPE != "release" } ?: name}")
 
     companion object { const val RECORD = "dev.claudio.tapes.action.RECORD" }
 }

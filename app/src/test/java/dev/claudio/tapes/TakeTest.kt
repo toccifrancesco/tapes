@@ -1,12 +1,12 @@
 package dev.claudio.tapes
 
-import dev.claudio.tapes.audio.HighPass
-import dev.claudio.tapes.audio.Peaks
-import dev.claudio.tapes.audio.Ring
+import dev.claudio.sound.Ring
+import dev.claudio.sound.Peaks
+import dev.claudio.sound.HighPass
+import dev.claudio.sound.Flac
 import dev.claudio.tapes.domain.Names
 import dev.claudio.tapes.domain.Place
 import dev.claudio.tapes.domain.Profile
-import dev.claudio.tapes.take.Flac
 import dev.claudio.tapes.take.TakeHeader
 import dev.claudio.tapes.take.TakeReader
 import dev.claudio.tapes.take.TakeWriter
@@ -120,6 +120,6 @@ class TakeTest {
         assertEquals(0x1200, Flac.blockSize(info))
         val head = Flac.head(info, 0x3_1234_5678L, listOf("DATE" to "2026"))
         assertEquals(listOf(0xf3, 0x12, 0x34, 0x56, 0x78), head.slice(21..25).map { it.toInt() and 255 })
-        assertEquals("+45.50000-9.25000/", Flac.placeText(Place(45.5, -9.25)))
+        assertEquals("+45.50000-9.25000/", Flac.placeText(45.5, -9.25))
     }
 }
